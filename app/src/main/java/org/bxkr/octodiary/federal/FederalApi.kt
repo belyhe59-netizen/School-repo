@@ -63,7 +63,32 @@ data class FederalMark(
     val date: String,
     val workType: String,
     val comment: String,
-)
+    val value2: String = "",
+    val weight: Double? = null,
+    val raw: String = "",
+) {
+    /** Ключ для группировки «одна работа»: предмет + дата + тип работы + вторая оценка. */
+    val itemKey: String
+        get() = listOf(subject, date.take(10), workType, value2).joinToString("|")
+
+    /**
+     * Вес оценки для средневзвешенного балла.
+     * Официальный вес приходит отдельным полем (если сервер его отдаёт);
+     * иначе считаем контрольные/самостоятельные работами повышенного веса,
+     * обычные отметки - вес 1.
+     */
+    val effectiveWeight: Double
+        get() = weight ?: run {
+            val t = workType.lowercase()
+            when {
+                t.contains("контрольн") || t.contains("диктант") || t.contains("зачёт") || t.contains("зачет") -> 3.0
+                t.contains("самостоятельн") || t.contains("проверочн") || t.contains("тест") -> 2.0
+                t.contains("проект") || t.contains("сочинени") || t.contains("изложени") -> 2.0
+                t.contains("домашн") -> 1.0
+                else -> 1.0
+            }
+        }
+}
 
 data class FederalHomework(
     val id: String,
@@ -166,16 +191,7 @@ class FederalApi(private val cookies: String) {
             .sortedBy { it.start }
 
         val marks = rowsOf("student_marks")
-            .map { o ->
-                FederalMark(
-                    id = o.str("marks_id"),
-                    subject = o.str("subject_name"),
-                    value = o.str("mark_value1"),
-                    date = o.str("mark_date").removeSuffix(".0"),
-                    workType = o.str("work_type_description"),
-                    comment = o.str("comment"),
-                )
-            }
+            .mapNotNull { parseMark(it) }
             .distinctBy { it.id }
             .sortedBy { it.date }
 
@@ -253,21 +269,11 @@ class FederalApi(private val cookies: String) {
                         if (answer.str("obj_type") != "student_marks") return@forEach
                         answer.getAsJsonArray("data")?.forEach { rowEl ->
                             val o = rowEl.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
-                            val date = o.str("mark_date").removeSuffix(".0")
-                            val day = runCatching { LocalDate.parse(date.take(10)) }.getOrNull()
+                            val mark = parseMark(o) ?: return@forEach
+                            val day = runCatching { LocalDate.parse(mark.date.take(10)) }.getOrNull()
                                 ?: return@forEach
                             if (day < start || day > end) return@forEach
-                            val id = o.str("marks_id")
-                            if (id.isNotBlank()) {
-                                out[id] = FederalMark(
-                                    id = id,
-                                    subject = o.str("subject_name"),
-                                    value = o.str("mark_value1"),
-                                    date = date,
-                                    workType = o.str("work_type_description"),
-                                    comment = o.str("comment"),
-                                )
-                            }
+                            out[mark.id] = mark
                         }
                     }
                     delay(120)
@@ -314,6 +320,29 @@ class FederalApi(private val cookies: String) {
 
 private fun JsonObject.str(key: String): String =
     runCatching { get(key)?.takeIf { !it.isJsonNull }?.asString ?: "" }.getOrDefault("")
+
+private fun parseMark(o: JsonObject): FederalMark? {
+    val id = o.str("marks_id")
+    if (id.isBlank()) return null
+    val weight = listOf("mark_weight", "weight", "work_weight", "mark_value_weight")
+        .firstNotNullOfOrNull { key ->
+            runCatching {
+                val el = o.get(key)?.takeIf { !it.isJsonNull } ?: return@runCatching null
+                el.asString.replace(',', '.').toDoubleOrNull()
+            }.getOrNull()
+        }
+    return FederalMark(
+        id = id,
+        subject = o.str("subject_name"),
+        value = o.str("mark_value1"),
+        date = o.str("mark_date").removeSuffix(".0"),
+        workType = o.str("work_type_description"),
+        comment = o.str("comment"),
+        value2 = o.str("mark_value2"),
+        weight = weight,
+        raw = o.toString(),
+    )
+}
 
 @Suppress("DEPRECATION")
 private fun parseJson(text: String) = JsonParser().parse(text)

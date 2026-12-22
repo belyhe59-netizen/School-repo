@@ -17,4 +17,8 @@ class FederalMarksStore(context: Context) {
         marks.forEach { editor.putString(it.id, it.value) }
         editor.apply()
     }
+
+    fun clear() {
+        prefs.edit().clear().apply()
+    }
 }

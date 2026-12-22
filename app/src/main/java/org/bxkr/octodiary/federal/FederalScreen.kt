@@ -31,8 +31,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,6 +59,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.IsoFields
 import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
 private val Accent = Color(0xFFE55353)
 private val Dim = Color(0xFF8A8A8A)
@@ -70,10 +69,20 @@ private val WEEKDAYS_RU = listOf("пн", "вт", "ср", "чт", "пт", "сб",
 
 private enum class MarksSort { BY_DATE, BY_SUBJECT }
 
+private enum class HwSort { BY_DATE, BY_SUBJECT }
+
 private data class LoadResult(
     val student: FederalStudent,
     val periods: List<FederalPeriod>,
     val quarterMarks: List<FederalMark>,
+)
+
+private data class TodayMarkItem(
+    val subject: String,
+    val values: List<String>,
+    val workType: String,
+    val comment: String,
+    val date: String,
 )
 
 private fun LocalDate.shortDots(): String = "%02d.%02d".format(dayOfMonth, monthValue)
@@ -101,6 +110,25 @@ private fun currentPeriod(periods: List<FederalPeriod>, today: LocalDate): Feder
     return periods.lastOrNull { !today.isBefore(it.start) } ?: periods.last()
 }
 
+/** Числовое значение оценки; нечисловые (ОСВ, ЗЧТ, "у") игнорируются. */
+private fun numericValue(mark: FederalMark): Double? =
+    mark.value.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 && it <= 100.0 }
+
+/** Средневзвешенный балл по предмету (вес из API или эвристика по типу работы). */
+private fun weightedAverage(marks: List<FederalMark>): Double? {
+    var sum = 0.0
+    var weightSum = 0.0
+    marks.forEach { m ->
+        val v = numericValue(m) ?: return@forEach
+        sum += v * m.effectiveWeight
+        weightSum += m.effectiveWeight
+    }
+    return if (weightSum > 0) sum / weightSum else null
+}
+
+private fun fmtAvg(value: Double?): String =
+    if (value == null) "-" else String.format(Locale.US, "%.2f", value)
+
 @Composable
 fun FederalScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -124,7 +152,10 @@ fun FederalScreen(onBack: () -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
     var selectedDay by remember { mutableStateOf(today.toString()) }
     var marksSort by remember { mutableStateOf(MarksSort.BY_DATE) }
+    var hwSort by remember { mutableStateOf(HwSort.BY_DATE) }
     var changedDialog by remember { mutableStateOf<Pair<FederalMark, String>?>(null) }
+    var tickerDialog by remember { mutableStateOf<TodayMarkItem?>(null) }
+    var resetDialog by remember { mutableStateOf(false) }
 
     val changes = remember(quarterMarks, prevValues) {
         quarterMarks.mapNotNull { m ->
@@ -133,6 +164,20 @@ fun FederalScreen(onBack: () -> Unit) {
     }
     val todayMarks = remember(quarterMarks, today) {
         quarterMarks.filter { it.date.take(10) == today.toString() }
+    }
+    val todayItems = remember(todayMarks) {
+        todayMarks
+            .groupBy { it.itemKey }
+            .values
+            .map { group ->
+                TodayMarkItem(
+                    subject = group.first().subject,
+                    values = group.map { it.value }.distinct(),
+                    workType = group.first().workType,
+                    comment = group.mapNotNull { it.comment.takeIf { c -> c.isNotBlank() } }.distinct().joinToString("; "),
+                    date = group.first().date.take(10),
+                )
+            }
     }
 
     fun handleError(e: Exception) {
@@ -196,6 +241,24 @@ fun FederalScreen(onBack: () -> Unit) {
         }
     }
 
+    fun clearAllData() {
+        SecureTokenStore.putSecret(context, FederalApi.COOKIE_KEY, null)
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+        }
+        store.clear()
+        cookies = ""
+        student = null
+        periods = emptyList()
+        quarterMarks = emptyList()
+        prevValues = emptyMap()
+        week = null
+        error = null
+        anchorMonday = mondayOf(today)
+        loginNeeded = true
+    }
+
     LaunchedEffect(loginNeeded, cookies) {
         if (!loginNeeded && cookies.isNotBlank()) loadAll()
     }
@@ -245,8 +308,8 @@ fun FederalScreen(onBack: () -> Unit) {
                             Text(text = subtitle, color = Dim, style = TextStyle(fontSize = 12.sp))
                         }
                     }
-                    TextButton(onClick = { loginNeeded = true }) {
-                        Text("Вход", color = Dim)
+                    TextButton(onClick = { resetDialog = true }) {
+                        Text("Сброс", color = Dim)
                     }
                 }
 
@@ -348,8 +411,9 @@ fun FederalScreen(onBack: () -> Unit) {
                                 weekLoading = weekLoading,
                                 monday = anchorMonday,
                                 selectedDay = selectedDay,
-                                todayMarks = todayMarks,
+                                todayItems = todayItems,
                                 onSelectDay = { selectedDay = it },
+                                onTodayItemClick = { tickerDialog = it },
                             )
 
                             1 -> MarksTab(
@@ -360,7 +424,7 @@ fun FederalScreen(onBack: () -> Unit) {
                                 onMarkClick = { mark, old -> changedDialog = mark to old },
                             )
 
-                            else -> HomeworkTab(week)
+                            else -> HomeworkTab(week, hwSort) { hwSort = it }
                         }
                     }
                 }
@@ -378,6 +442,42 @@ fun FederalScreen(onBack: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = { changedDialog = null }) { Text("Ок") }
+            },
+        )
+    }
+
+    tickerDialog?.let { item ->
+        AlertDialog(
+            onDismissRequest = { tickerDialog = null },
+            title = { Text(item.subject) },
+            text = {
+                val lines = buildList {
+                    add("Дата: ${item.date}")
+                    if (item.workType.isNotBlank()) add("Работа: ${item.workType}")
+                    add("Оценка: ${item.values.joinToString(", ")}")
+                    if (item.comment.isNotBlank()) add("Комментарий: ${item.comment}")
+                }
+                Text(lines.joinToString("\n"))
+            },
+            confirmButton = {
+                TextButton(onClick = { tickerDialog = null }) { Text("Ок") }
+            },
+        )
+    }
+
+    if (resetDialog) {
+        AlertDialog(
+            onDismissRequest = { resetDialog = false },
+            title = { Text("Сбросить данные?") },
+            text = { Text("Будут удалены сессия Госуслуг и сохранённые оценки. Потом нужно войти заново.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    resetDialog = false
+                    clearAllData()
+                }) { Text("Сбросить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { resetDialog = false }) { Text("Отмена") }
             },
         )
     }
@@ -407,8 +507,9 @@ private fun DaybookTab(
     weekLoading: Boolean,
     monday: LocalDate,
     selectedDay: String,
-    todayMarks: List<FederalMark>,
+    todayItems: List<TodayMarkItem>,
     onSelectDay: (String) -> Unit,
+    onTodayItemClick: (TodayMarkItem) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (week == null) {
@@ -478,8 +579,8 @@ private fun DaybookTab(
                 }
             }
         }
-        if (todayMarks.isNotEmpty()) {
-            TodayMarksTicker(todayMarks)
+        if (todayItems.isNotEmpty()) {
+            TodayMarksTicker(todayItems, onTodayItemClick)
         }
     }
 }
@@ -524,7 +625,7 @@ private fun LessonCard(lesson: FederalLesson) {
 }
 
 @Composable
-private fun TodayMarksTicker(marks: List<FederalMark>) {
+private fun TodayMarksTicker(items: List<TodayMarkItem>, onClick: (TodayMarkItem) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -543,7 +644,7 @@ private fun TodayMarksTicker(marks: List<FederalMark>) {
             Text(text = "Сегодняшние оценки", color = Dim, style = TextStyle(fontSize = 11.sp))
         }
         Spacer(Modifier.height(4.dp))
-        val tickerState = rememberLazyListState(initialFirstVisibleItemIndex = marks.size * 500)
+        val tickerState = rememberLazyListState(initialFirstVisibleItemIndex = items.size * 500)
         LazyRow(
             state = tickerState,
             modifier = Modifier.fillMaxWidth(),
@@ -551,17 +652,18 @@ private fun TodayMarksTicker(marks: List<FederalMark>) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(Int.MAX_VALUE) { idx ->
-                val m = marks[idx % marks.size]
+                val item = items[idx % items.size]
                 Row(
                     modifier = Modifier
                         .background(CardBg, RoundedCornerShape(12.dp))
+                        .clickable { onClick(item) }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(text = m.subject, color = Color(0xFFCCCCCC), style = TextStyle(fontSize = 12.sp))
+                    Text(text = item.subject, color = Color(0xFFCCCCCC), style = TextStyle(fontSize = 12.sp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = m.value,
+                        text = item.values.joinToString(", "),
                         color = Color.White,
                         style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
                     )
@@ -593,7 +695,7 @@ private fun MarksTab(
                 style = TextStyle(fontSize = 13.sp),
                 modifier = Modifier.weight(1f),
             )
-            SortButton(sort, onSortChange)
+            SortPills(sort, onSortChange)
         }
         Spacer(Modifier.height(6.dp))
 
@@ -646,30 +748,45 @@ private fun MarksTab(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(groups.entries.toList(), key = { it.key }) { entry ->
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(CardBg, RoundedCornerShape(14.dp))
-                                .padding(12.dp)
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = entry.key,
-                                color = Color.White,
-                                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                entry.value.sortedBy { it.date }.forEach { mark ->
-                                    MarkValue(
-                                        mark = mark,
-                                        oldValue = changes[mark.id],
-                                        onMarkClick = onMarkClick,
-                                    )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.key,
+                                    color = Color.White,
+                                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    entry.value.sortedBy { it.date }.forEach { mark ->
+                                        MarkValue(
+                                            mark = mark,
+                                            oldValue = changes[mark.id],
+                                            onMarkClick = onMarkClick,
+                                        )
+                                    }
                                 }
                             }
+                            Spacer(Modifier.width(12.dp))
+                            val avg = weightedAverage(entry.value)
+                            Text(
+                                text = fmtAvg(avg),
+                                color = when {
+                                    avg == null -> Dim
+                                    avg >= 4.5 -> Color.White
+                                    avg >= 3.5 -> Color(0xFFBBBBBB)
+                                    else -> Accent
+                                },
+                                style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                            )
                         }
                     }
                 }
@@ -679,30 +796,21 @@ private fun MarksTab(
 }
 
 @Composable
-private fun SortButton(sort: MarksSort, onSortChange: (MarksSort) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        TextButton(onClick = { open = true }) {
+private fun SortPills(sort: MarksSort, onSortChange: (MarksSort) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(
+            MarksSort.BY_DATE to "по числам",
+            MarksSort.BY_SUBJECT to "по предметам",
+        ).forEach { (mode, label) ->
+            val selected = sort == mode
             Text(
-                text = "Сортировка: " + if (sort == MarksSort.BY_DATE) "по числам" else "по предметам",
-                color = Dim,
-                style = TextStyle(fontSize = 12.sp),
-            )
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text("По числам") },
-                onClick = {
-                    onSortChange(MarksSort.BY_DATE)
-                    open = false
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("По предметам") },
-                onClick = {
-                    onSortChange(MarksSort.BY_SUBJECT)
-                    open = false
-                },
+                text = label,
+                color = if (selected) Color.Black else Color.White,
+                style = TextStyle(fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal),
+                modifier = Modifier
+                    .background(if (selected) Color.White else CardBg, RoundedCornerShape(10.dp))
+                    .clickable { onSortChange(mode) }
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
             )
         }
     }
@@ -753,7 +861,7 @@ private fun MarkValue(mark: FederalMark, oldValue: String?, onMarkClick: (Federa
 }
 
 @Composable
-private fun HomeworkTab(week: FederalWeek?) {
+private fun HomeworkTab(week: FederalWeek?, sort: HwSort, onSortChange: (HwSort) -> Unit) {
     if (week == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Загрузка...", color = Dim)
@@ -766,36 +874,125 @@ private fun HomeworkTab(week: FederalWeek?) {
         }
         return
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(week.homeworks, key = { it.id }) { hw ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CardBg, RoundedCornerShape(14.dp))
-                    .padding(12.dp)
-            ) {
-                Row {
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Домашние задания (" + week.homeworks.size + ")",
+                color = Color.White,
+                style = TextStyle(fontSize = 13.sp),
+                modifier = Modifier.weight(1f),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(HwSort.BY_DATE to "по числам", HwSort.BY_SUBJECT to "по предметам").forEach { (mode, label) ->
+                    val selected = sort == mode
                     Text(
-                        text = hw.subject,
-                        color = Color.White,
-                        style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-                        modifier = Modifier.weight(1f),
+                        text = label,
+                        color = if (selected) Color.Black else Color.White,
+                        style = TextStyle(fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal),
+                        modifier = Modifier
+                            .background(if (selected) Color.White else CardBg, RoundedCornerShape(10.dp))
+                            .clickable { onSortChange(mode) }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
                     )
-                    if (hw.dueDate.length >= 10) {
-                        Text(
-                            text = "на " + hw.dueDate.substring(8, 10) + "." + hw.dueDate.substring(5, 7),
-                            color = Dim,
-                            style = TextStyle(fontSize = 12.sp),
-                        )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+
+        when (sort) {
+            HwSort.BY_DATE -> {
+                val groups = week.homeworks.groupBy { it.dueDate.take(10) }.toSortedMap()
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(groups.entries.toList(), key = { it.key }) { entry ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(CardBg, RoundedCornerShape(14.dp))
+                                .padding(12.dp)
+                        ) {
+                            val d = runCatching { LocalDate.parse(entry.key) }.getOrNull()
+                            Text(
+                                text = "на " + (d?.dayTitle() ?: entry.key),
+                                color = Color.White,
+                                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            entry.value.forEach { hw ->
+                                Column(modifier = Modifier.padding(vertical = 3.dp)) {
+                                    Text(
+                                        text = hw.subject,
+                                        color = Color(0xFFCCCCCC),
+                                        style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                    )
+                                    if (hw.description.isNotBlank()) {
+                                        Text(
+                                            text = hw.description,
+                                            color = Color(0xFFCCCCCC),
+                                            style = TextStyle(fontSize = 13.sp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                if (hw.description.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(text = hw.description, color = Color(0xFFCCCCCC), style = TextStyle(fontSize = 13.sp))
+            }
+
+            HwSort.BY_SUBJECT -> {
+                val groups = week.homeworks.groupBy { it.subject }.toSortedMap()
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(groups.entries.toList(), key = { it.key }) { entry ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(CardBg, RoundedCornerShape(14.dp))
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = entry.key,
+                                color = Color.White,
+                                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            entry.value.forEach { hw ->
+                                Row(modifier = Modifier.padding(vertical = 3.dp)) {
+                                    val due = hw.dueDate
+                                    val dueLabel = if (due.length >= 10) {
+                                        "на " + due.substring(8, 10) + "." + due.substring(5, 7)
+                                    } else ""
+                                    if (dueLabel.isNotBlank()) {
+                                        Text(
+                                            text = dueLabel,
+                                            color = Dim,
+                                            style = TextStyle(fontSize = 12.sp),
+                                            modifier = Modifier.width(64.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Text(
+                                        text = hw.description.ifBlank { "(без описания)" },
+                                        color = Color(0xFFCCCCCC),
+                                        style = TextStyle(fontSize = 13.sp),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

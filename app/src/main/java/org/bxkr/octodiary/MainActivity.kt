@@ -163,6 +163,7 @@ import org.bxkr.octodiary.network.MySchoolLoginService
 import org.bxkr.octodiary.screens.AuthCallbackPayload
 import org.bxkr.octodiary.screens.CallbackScreen
 import org.bxkr.octodiary.screens.CallbackType
+import org.bxkr.octodiary.federal.FederalScreen
 import org.bxkr.octodiary.screens.LoginScreen
 import org.bxkr.octodiary.screens.NavScreen
 import org.bxkr.octodiary.screens.navsections.daybook.AddPersonalEventDialog
@@ -377,71 +378,7 @@ class MainActivity : FragmentActivity() {
         }
         runCatching { enableEdgeToEdge() }
         setContent {
-            val customization by CustomizationPrefs.state(this@MainActivity).collectAsState()
-            val editState = remember { ElementEditState() }
-            LaunchedEffect(customization.network) {
-                org.bxkr.octodiary.network.NetworkService.applyNetworkConfig(customization.network)
-            }
-            CompositionLocalProvider(
-                LocalActivity provides this@MainActivity,
-                LocalAppCustomization provides customization,
-                LocalElementEditState provides editState
-            ) {
-                LaunchedEffect(Unit) {
-                    colorSchemeLive.value = mainPrefs.get("theme") ?: CustomColorScheme.Monochrome.ordinal
-                }
-                val colorSchemeIndex by colorSchemeLive.observeAsState(
-                    mainPrefs.get("theme") ?: CustomColorScheme.Monochrome.ordinal
-                )
-                val currentScheme = when {
-                    colorSchemeIndex == -1 -> CustomColorScheme.Monochrome
-                    colorSchemeIndex in CustomColorScheme.values().indices -> CustomColorScheme.values()[colorSchemeIndex]
-                    else -> CustomColorScheme.Monochrome
-                }
-                OctoDiaryTheme(
-                    darkTheme = true,
-                    dynamicColor = false,
-                    lightScheme = currentScheme.lightColorScheme,
-                    darkScheme = currentScheme.darkColorScheme,
-                    glowPalette = currentScheme.glowPalette
-                ) {
-                    var pendingCrashLog by remember { mutableStateOf(CrashGuard.readLastCrash(this@MainActivity)) }
-                    if (pendingCrashLog != null) {
-                        CrashRecoveryScreen(
-                            crashLog = pendingCrashLog!!,
-                            onRetry = {
-                                CrashGuard.clearLastCrash(this@MainActivity)
-                                pendingCrashLog = null
-                            },
-                            onClearCacheAndRetry = {
-                                CrashGuard.clearLastCrash(this@MainActivity)
-                                cachePrefs.clear()
-                                DataService.reset()
-                                pendingCrashLog = null
-                            },
-                            onLogOut = {
-                                CrashGuard.clearLastCrash(this@MainActivity)
-                                pendingCrashLog = null
-                                logOut("Crash recovery logout")
-                            }
-                        )
-                    } else {
-                        ProvideAdaptiveMetrics(profile = customization.performanceProfile) {
-                            ProvideGyroscopeTilt(enabled = customization.effects.gyroscopeEnabled) {
-                                ProvideGravityChaos(enabled = customization.shakeChaosEnabled) {
-                                    CosmicWaterBackdrop {
-                                        Box(Modifier.fillMaxSize()) {
-                                            MyApp(modifier = Modifier.fillMaxSize())
-                                            WeatherOverlay(config = customization.weather)
-                                            ElementEditInspectorOverlay()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            FederalScreen(onBack = { finish() })
         }
     }
 
