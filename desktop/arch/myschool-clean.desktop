@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=MySchool Clean
+Comment=Монохромный клиент МЭШ и Моей школы МО
+Exec=myschool-clean %U
+Icon=myschool-clean
+Terminal=false
+Type=Application
+Categories=Education;
+StartupWMClass=myschool-clean-desktop

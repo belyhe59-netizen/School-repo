@@ -1,0 +1,89 @@
+name: Bug Report
+description: Report a crash, visual regression, sync error, or incorrect data in MySchool Clean.
+title: "[bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in **MySchool Clean**.
+        Never attach JWT tokens, cookies, passwords, or personal student data (SNILS, phone numbers, full names) in public issues.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: Which build experienced the issue?
+      options:
+        - Android Phone / Tablet (ru.myschool.clean)
+        - Wear OS Smart Watch (ru.myschool.clean.wear)
+        - Desktop - Linux (AppImage / .deb / Arch PKGBUILD)
+        - Desktop - Windows (portable / NSIS Setup)
+        - Desktop - macOS (.dmg)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: portal
+    attributes:
+      label: School Portal
+      options:
+        - MySchool Moscow Region (authedu.mosreg.ru)
+        - Moscow Electronic School / MES (school.mos.ru)
+        - Demo Mode
+        - Not applicable
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: App Version & OS
+      description: App version (e.g. 9.0.0 / 9.0.0-watch) and device / OS version.
+      placeholder: "v9.0.0, Android 14 / Xiaomi Watch 2 Wear OS 4 / Arch Linux"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear summary of the unexpected behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      value: |
+        1. Open ...
+        2. Tap / click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What should have happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or Screenshots (Redacted)
+      description: Attach redacted `adb logcat` stack trace, CrashGuard report, or screenshots. Strip all `Authorization` / `token` values.
+      render: text
+
+  - type: checkboxes
+    id: hygiene
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I confirmed no tokens, passwords, or private student PII are included.
+          required: true
+        - label: I checked existing open issues to avoid duplicates.
+          required: true

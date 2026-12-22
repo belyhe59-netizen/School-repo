@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-label="MySchool Clean Multi-Platform Architecture Diagram">
+  <title>MySchool Clean Architecture</title>
+  <defs>
+    <pattern id="archGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.8" fill="#1B1B1B"/>
+    </pattern>
+    <marker id="arrowW" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#FFFFFF"/>
+    </marker>
+    <marker id="arrowR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#E55353"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1199" height="439" rx="18" fill="#000000" stroke="#262626" stroke-width="1"/>
+  <rect x="14" y="14" width="1172" height="412" rx="12" fill="url(#archGrid)"/>
+
+  <!-- Header -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">
+    <circle cx="44" cy="42" r="3.5" fill="#E55353"/>
+    <text x="58" y="46" fill="#FFFFFF" font-size="12" letter-spacing="1.8">SYSTEM ARCHITECTURE // ZERO-MIDDLEWARE DIRECT PORTAL CLIENTS</text>
+    <text x="1156" y="46" fill="#666666" font-size="11" letter-spacing="1.2" text-anchor="end">TLS 1.2+ // LOCAL ENCRYPTION</text>
+  </g>
+
+  <!-- Layer 1: Official Portals -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">
+    <rect x="160" y="72" width="400" height="68" rx="10" fill="#0A0A0A" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="182" y="98" fill="#FFFFFF" font-size="12" font-weight="700" letter-spacing="1">MOSCOW ELECTRONIC SCHOOL (MES)</text>
+    <text x="182" y="118" fill="#8A8A8A" font-size="10.5">school.mos.ru / dnevnik.mos.ru / login.mos.ru</text>
+
+    <rect x="640" y="72" width="400" height="68" rx="10" fill="#0A0A0A" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="662" y="98" fill="#FFFFFF" font-size="12" font-weight="700" letter-spacing="1">MYSCHOOL MOSCOW REGION (MO)</text>
+    <text x="662" y="118" fill="#8A8A8A" font-size="10.5">authedu.mosreg.ru / myschool.mosreg.ru</text>
+  </g>
+
+  <!-- Vertical HTTPS bus -->
+  <g stroke="#555555" stroke-width="1.2" fill="none">
+    <path d="M 360 140 L 360 168 L 980 168 L 980 198" marker-end="url(#arrowW)"/>
+    <path d="M 840 140 L 840 168 L 220 168 L 220 198" marker-end="url(#arrowW)"/>
+    <path d="M 600 168 L 600 198" marker-end="url(#arrowW)"/>
+  </g>
+  <rect x="488" y="156" width="224" height="22" rx="11" fill="#000000" stroke="#3A3A3A" stroke-width="1"/>
+  <text x="600" y="170.5" fill="#CCCCCC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" letter-spacing="1" text-anchor="middle">DIRECT HTTPS // NO PROXY SERVER</text>
+
+  <!-- Layer 2: Three Platforms -->
+  <!-- Card 1: Android Phone & Tablet -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">
+    <rect x="44" y="206" width="340" height="196" rx="12" fill="#070707" stroke="#FFFFFF" stroke-width="1.3"/>
+    <text x="64" y="232" fill="#FFFFFF" font-size="12" font-weight="700" letter-spacing="1">ANDROID PHONE / TABLET</text>
+    <text x="64" y="249" fill="#777777" font-size="10">ru.myschool.clean (flavor: phone)</text>
+    <line x1="64" y1="260" x2="364" y2="260" stroke="#222222" stroke-width="1"/>
+    <text x="64" y="280" fill="#CCCCCC" font-size="10.5">- Jetpack Compose UI + Adaptive Rail</text>
+    <text x="64" y="299" fill="#CCCCCC" font-size="10.5">- Domain Engines + Offline Cache v2</text>
+    <text x="64" y="318" fill="#CCCCCC" font-size="10.5">- Glance Widgets + WorkManager Sync</text>
+    <text x="64" y="337" fill="#CCCCCC" font-size="10.5">- Single-Flight TokenRefreshCoordinator</text>
+    <rect x="64" y="354" width="300" height="30" rx="6" fill="#0F0F0F" stroke="#2E2E2E" stroke-width="1"/>
+    <circle cx="78" cy="369" r="3" fill="#E55353"/>
+    <text x="90" y="373" fill="#E0E0E0" font-size="9.5">AndroidKeyStore AES-256/GCM Token Store</text>
+  </g>
+
+  <!-- Card 2: Wear OS Watch -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">
+    <rect x="430" y="206" width="340" height="196" rx="12" fill="#070707" stroke="#FFFFFF" stroke-width="1.3"/>
+    <text x="450" y="232" fill="#FFFFFF" font-size="12" font-weight="700" letter-spacing="1">WEAR OS SMART WATCH</text>
+    <text x="450" y="249" fill="#777777" font-size="10">ru.myschool.clean.wear (flavor: watch)</text>
+    <line x1="450" y1="260" x2="750" y2="260" stroke="#222222" stroke-width="1"/>
+    <text x="450" y="280" fill="#CCCCCC" font-size="10.5">- Round AMOLED Shell + Rotary Crown</text>
+    <text x="450" y="299" fill="#CCCCCC" font-size="10.5">- Chronograph + Wrist Grade Simulator</text>
+    <text x="450" y="318" fill="#CCCCCC" font-size="10.5">- Resilient DNS + Wake Backoff Retry</text>
+    <text x="450" y="337" fill="#CCCCCC" font-size="10.5">- Local HTTP Pairing Server (:8788)</text>
+    <rect x="450" y="354" width="300" height="30" rx="6" fill="#0F0F0F" stroke="#2E2E2E" stroke-width="1"/>
+    <circle cx="464" cy="369" r="3" fill="#E55353"/>
+    <text x="476" y="373" fill="#E0E0E0" font-size="9.5">Standalone // No WebView or APK Updater</text>
+  </g>
+
+  <!-- Card 3: Electron Desktop -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">
+    <rect x="816" y="206" width="340" height="196" rx="12" fill="#070707" stroke="#FFFFFF" stroke-width="1.3"/>
+    <text x="836" y="232" fill="#FFFFFF" font-size="12" font-weight="700" letter-spacing="1">ELECTRON DESKTOP</text>
+    <text x="836" y="249" fill="#777777" font-size="10">Linux / Windows / macOS</text>
+    <line x1="836" y1="260" x2="1136" y2="260" stroke="#222222" stroke-width="1"/>
+    <text x="836" y="280" fill="#CCCCCC" font-size="10.5">- Context Isolation + Preload IPC Bridge</text>
+    <text x="836" y="299" fill="#CCCCCC" font-size="10.5">- Strict 5-Host HTTPS SSRF Allowlist</text>
+    <text x="836" y="318" fill="#CCCCCC" font-size="10.5">- 3D Solar Canvas + Liquid Glass Stage</text>
+    <text x="836" y="337" fill="#CCCCCC" font-size="10.5">- AppImage / deb / PKGBUILD / exe / dmg</text>
+    <rect x="836" y="354" width="300" height="30" rx="6" fill="#0F0F0F" stroke="#2E2E2E" stroke-width="1"/>
+    <circle cx="850" cy="369" r="3" fill="#E55353"/>
+    <text x="862" y="373" fill="#E0E0E0" font-size="9.5">OS safeStorage Keychain Encryption</text>
+  </g>
+
+  <!-- Horizontal LAN Wi-Fi Pairing Connectors into Watch -->
+  <g stroke="#E55353" stroke-width="1.4" stroke-dasharray="4 3" fill="none">
+    <path d="M 384 316 L 426 316" marker-end="url(#arrowR)"/>
+    <path d="M 816 316 L 774 316" marker-end="url(#arrowR)"/>
+  </g>
+
+  <!-- Footer legend -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">
+    <line x1="44" y1="421" x2="72" y2="421" stroke="#E55353" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="82" y="424" fill="#9A9A9A">1-CLICK LAN WI-FI WATCH PAIRING (RFC1918 PRIVATE SUBNET ONLY // PORT 8788 // 4-DIGIT ONE-TIME PIN)</text>
+  </g>
+</svg>

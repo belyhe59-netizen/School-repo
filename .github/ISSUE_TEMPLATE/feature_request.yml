@@ -1,0 +1,44 @@
+name: Feature Request
+description: Propose a new capability, student tool, or UX improvement for MySchool Clean.
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        MySchool Clean follows a strict monochrome minimalist philosophy (`#000000` / `#FFFFFF`, semantic `#E55353` accents, zero ads, zero trackers, zero emojis).
+
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target Platform
+      options:
+        - All Platforms (Android + Wear OS + Desktop)
+        - Android Phone / Tablet
+        - Wear OS Smart Watch
+        - Electron Desktop (Linux / Windows / macOS)
+        - CI / Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Student Need
+      description: What workflow or official portal capability is missing or awkward today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how the feature should work, where it belongs in the UI, and any settings or keyboard/crown controls.
+    validations:
+      required: true
+
+  - type: textarea
+    id: portal_notes
+    attributes:
+      label: Portal API / Compatibility Notes (Optional)
+      description: Does this apply to MES (`school.mos.ru`), MySchool MO (`authedu.mosreg.ru`), or offline/local student utilities?

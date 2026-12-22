@@ -1,0 +1,140 @@
+name: Android CI
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  zero-emoji-gate:
+    name: Zero-Emoji Quality Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan source, docs, SVGs, scripts, and workflows for emojis
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          emoji_re = re.compile("[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF\uFE0F]")
+          exts = {".kt", ".xml", ".js", ".html", ".css", ".md", ".yml", ".yaml", ".svg", ".sh"}
+          exact_files = {"PKGBUILD"}
+          roots = [
+              "app/src",
+              "desktop",
+              "docs",
+              "scripts",
+              ".github",
+              "README.md",
+              "CHANGELOG.md",
+              "CONTRIBUTING.md",
+              "SECURITY.md",
+          ]
+          hits = []
+          scanned = 0
+          for base in roots:
+              if os.path.isfile(base):
+                  files = [base]
+              elif os.path.isdir(base):
+                  files = []
+                  for dp, dns, fns in os.walk(base):
+                      dns[:] = [d for d in dns if d not in ("node_modules", "dist", "build")]
+                      for fn in fns:
+                          if fn in exact_files or os.path.splitext(fn)[1] in exts:
+                              files.append(os.path.join(dp, fn))
+              else:
+                  continue
+              for fp in sorted(files):
+                  scanned += 1
+                  with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                      for idx, line in enumerate(f, 1):
+                          m = emoji_re.search(line)
+                          if m:
+                              hits.append(f"{fp}:{idx}: {repr(m.group(0))}")
+          if hits:
+              print(f"Emoji violations found ({len(hits)}):")
+              print("\n".join(hits))
+              sys.exit(1)
+          print(f"Zero-emoji gate passed ({scanned} files scanned, EMOJI_HITS: 0).")
+          PY
+
+  desktop-check:
+    name: Desktop Syntax Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check Electron JS syntax
+        working-directory: desktop
+        run: npm run check
+
+  android-check:
+    name: Android Unit Tests & Dual-Flavor APKs
+    needs: zero-emoji-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - name: Run unit tests and debug APK builds (Phone + Wear OS Watch)
+        run: |
+          chmod +x gradlew
+          ./gradlew testPhoneDebugUnitTest testWatchDebugUnitTest assemblePhoneDebug assembleWatchDebug --no-daemon
+      - name: Verify Phone and Watch APK artifacts and manifests
+        run: |
+          set -euo pipefail
+          PHONE_APK=$(ls -1 app/build/outputs/apk/phone/debug/*.apk | head -n 1)
+          WATCH_APK=$(ls -1 app/build/outputs/apk/watch/debug/*.apk | head -n 1)
+          test -s "$PHONE_APK"
+          test -s "$WATCH_APK"
+          echo "Phone APK: $PHONE_APK ($(du -h "$PHONE_APK" | cut -f1))"
+          echo "Watch APK: $WATCH_APK ($(du -h "$WATCH_APK" | cut -f1))"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          AAPT2=$(ls -1 "$SDK_ROOT"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$AAPT2" ]; then
+            PHONE_BADGE=$("$AAPT2" dump badging "$PHONE_APK")
+            WATCH_BADGE=$("$AAPT2" dump badging "$WATCH_APK")
+            echo "$PHONE_BADGE" | grep -q "package: name='ru.myschool.clean"
+            echo "$WATCH_BADGE" | grep -q "package: name='ru.myschool.clean.wear"
+            echo "$WATCH_BADGE" | grep -q "android.hardware.type.watch"
+            if echo "$WATCH_BADGE" | grep -q "REQUEST_INSTALL_PACKAGES"; then
+              echo "ERROR: Watch APK must not declare REQUEST_INSTALL_PACKAGES"
+              exit 1
+            fi
+            echo "APK badging assertions passed for phone and watch flavors."
+          else
+            echo "aapt2 not found on runner; skipped badging assertion."
+          fi
+      - name: Upload Phone and Watch debug APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: myschool-clean-debug-apks
+          path: |
+            app/build/outputs/apk/phone/debug/*.apk
+            app/build/outputs/apk/watch/debug/*.apk
+          if-no-files-found: error
+      - name: Upload JUnit test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-junit-reports
+          path: app/build/test-results/
+          if-no-files-found: ignore

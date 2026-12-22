@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Disclosure
+    url: https://github.com/blinoed-UWU/myschool-clean/security/advisories/new
+    about: Report token handling, encryption, SSRF, or XSS vulnerabilities privately (do not open a public issue).

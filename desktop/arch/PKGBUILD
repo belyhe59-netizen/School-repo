@@ -1,0 +1,30 @@
+# Maintainer: blinoed-UWU
+pkgname=myschool-clean
+pkgver=9.1.1
+pkgrel=1
+pkgdesc="Монохромный клиент МЭШ и Моей школы МО"
+arch=('any')
+url="https://github.com/blinoed-UWU/myschool-clean"
+license=('MIT')
+depends=('electron')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        "myschool-clean.desktop")
+sha256sums=('SKIP' 'SKIP')
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver/desktop"
+  install -dm755 "$pkgdir/usr/lib/$pkgname"
+  cp -a --no-preserve=ownership main.js preload.js package.json src assets "$pkgdir/usr/lib/$pkgname/"
+  find "$pkgdir/usr/lib/$pkgname" -type d -exec chmod 755 {} +
+  find "$pkgdir/usr/lib/$pkgname" -type f -exec chmod 644 {} +
+
+  install -dm755 "$pkgdir/usr/bin"
+  cat << 'EOF' > "$pkgdir/usr/bin/myschool-clean"
+#!/bin/sh
+exec electron /usr/lib/myschool-clean "$@"
+EOF
+  chmod 755 "$pkgdir/usr/bin/myschool-clean"
+
+  install -Dm644 assets/icon.png "$pkgdir/usr/share/pixmaps/$pkgname.png"
+  install -Dm644 "$srcdir/myschool-clean.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+}
