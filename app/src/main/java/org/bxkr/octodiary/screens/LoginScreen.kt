@@ -67,7 +67,7 @@ fun LoginScreen(
         WatchLoginScreen(modifier = modifier)
         return
     }
-    var federalMode by remember { mutableStateOf(false) }
+    var federalMode by remember { mutableStateOf(true) }
     if (federalMode) {
         FederalScreen(onBack = { federalMode = false })
         return
