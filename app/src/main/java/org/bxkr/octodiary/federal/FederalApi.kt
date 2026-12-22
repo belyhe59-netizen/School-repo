@@ -4,12 +4,15 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import java.io.IOException
+import java.time.LocalDate
+import java.time.temporal.IsoFields
 import java.util.concurrent.TimeUnit
 
 /**
@@ -76,6 +79,11 @@ data class FederalWeek(
     val lessons: List<FederalLesson>,
     val marks: List<FederalMark>,
     val homeworks: List<FederalHomework>,
+)
+
+data class FederalPeriod(
+    val start: LocalDate,
+    val end: LocalDate,
 )
 
 class FederalApi(private val cookies: String) {
@@ -186,6 +194,88 @@ class FederalApi(private val cookies: String) {
 
         FederalWeek(year = year, week = week, lessons = lessons, marks = marks, homeworks = homeworks)
     }
+
+    /** Четверти учебного года (period_is_study=true, без дублей), отсортированы по дате начала. */
+    suspend fun classPeriods(studentId: String, year: Int): List<FederalPeriod> = withContext(Dispatchers.IO) {
+        val queries = JsonArray().apply {
+            add(JsonObject().apply {
+                addProperty("interval_id", year.toString())
+                addProperty("obj_type", "student_classes")
+                addProperty("student_id", studentId)
+            })
+        }
+        val body = execute("POST", "/api/myschool/v1/datamart", queries.toString())
+        val answers = parseJson(body).asJsonArray
+        val periods = mutableListOf<FederalPeriod>()
+        answers.forEach { answerEl ->
+            val answer = answerEl.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            if (answer.str("obj_type") != "student_classes") return@forEach
+            val first = answer.getAsJsonArray("data")?.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: return@forEach
+            val arr = first.getAsJsonArray("periods") ?: return@forEach
+            arr.forEach { pEl ->
+                val p = pEl.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+                val isStudy = runCatching { p.get("period_is_study")?.asBoolean ?: false }.getOrDefault(false)
+                if (!isStudy) return@forEach
+                runCatching {
+                    FederalPeriod(
+                        start = LocalDate.parse(p.str("period_start_date").take(10)),
+                        end = LocalDate.parse(p.str("period_end_date").take(10)),
+                    )
+                }.getOrNull()?.let { periods.add(it) }
+            }
+        }
+        periods.sortedBy { it.start }
+    }
+
+    /** Все оценки за интервал дат: запрашиваем недели по одной с паузами, дедуп по id. */
+    suspend fun marksBetween(studentId: String, start: LocalDate, end: LocalDate): List<FederalMark> =
+        withContext(Dispatchers.IO) {
+            val out = LinkedHashMap<String, FederalMark>()
+            val seenWeeks = HashSet<Pair<Int, Int>>()
+            var cursor = start
+            while (cursor <= end) {
+                val y = cursor.get(IsoFields.WEEK_BASED_YEAR)
+                val w = cursor.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+                if (seenWeeks.add(y to w)) {
+                    val own = "$w$y"
+                    val queries = JsonArray().apply {
+                        add(JsonObject().apply {
+                            addProperty("interval_id", own)
+                            addProperty("obj_type", "student_marks")
+                            addProperty("student_id", studentId)
+                        })
+                    }
+                    val body = execute("POST", "/api/myschool/v1/datamart", queries.toString())
+                    val answers = parseJson(body).asJsonArray
+                    answers.forEach { answerEl ->
+                        val answer = answerEl.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+                        if (answer.str("obj_type") != "student_marks") return@forEach
+                        answer.getAsJsonArray("data")?.forEach { rowEl ->
+                            val o = rowEl.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+                            val date = o.str("mark_date").removeSuffix(".0")
+                            val day = runCatching { LocalDate.parse(date.take(10)) }.getOrNull()
+                                ?: return@forEach
+                            if (day < start || day > end) return@forEach
+                            val id = o.str("marks_id")
+                            if (id.isNotBlank()) {
+                                out[id] = FederalMark(
+                                    id = id,
+                                    subject = o.str("subject_name"),
+                                    value = o.str("mark_value1"),
+                                    date = date,
+                                    workType = o.str("work_type_description"),
+                                    comment = o.str("comment"),
+                                )
+                            }
+                        }
+                    }
+                    delay(120)
+                }
+                cursor = cursor.plusWeeks(1)
+            }
+            out.values.sortedBy { it.date }
+        }
 
     private fun execute(method: String, path: String, body: String?): String {
         val builder = Request.Builder()
