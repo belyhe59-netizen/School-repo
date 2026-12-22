@@ -476,7 +476,7 @@ private fun FederalLoginPane(onBack: () -> Unit, onCaptured: (String) -> Unit) {
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        settings.useWideViewport = true
+                        settings.useWideViewPort = true
                         settings.loadWithOverviewMode = true
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {

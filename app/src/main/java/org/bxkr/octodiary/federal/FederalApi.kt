@@ -5,10 +5,10 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -195,10 +195,10 @@ class FederalApi(private val cookies: String) {
             .header("User-Agent", "MySchoolClean/" + BUILD_TAG + " (Android; federal)")
         when (method) {
             "GET" -> builder.get()
-            else -> builder.post((body ?: "[]").toRequestBody(JSON_MEDIA))
+            else -> builder.post(RequestBody.create(JSON_MEDIA, body ?: "[]"))
         }
         http.newCall(builder.build()).execute().use { response ->
-            val code = response.code
+            val code = response.code()
             if (code == 401 || code == 403) {
                 throw FederalApiException("Сессия не принята (HTTP $code) — нужен повторный вход через Госуслуги")
             }
@@ -206,10 +206,10 @@ class FederalApi(private val cookies: String) {
                 throw FederalApiException("Редирект на страницу входа (HTTP $code) — сессия истекла")
             }
             if (!response.isSuccessful) {
-                val detail = response.body?.string()?.take(200).orEmpty()
+                val detail = response.body()?.string()?.take(200).orEmpty()
                 throw FederalApiException("HTTP $code: $detail")
             }
-            return response.body?.string().orEmpty()
+            return response.body()?.string().orEmpty()
         }
     }
 
@@ -218,7 +218,7 @@ class FederalApi(private val cookies: String) {
         const val LOGIN_URL = "$BASE_URL/school/feed"
         const val COOKIE_KEY = "federal_cookies_v1"
         private const val BUILD_TAG = "9.1.1"
-        private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+        private val JSON_MEDIA = MediaType.parse("application/json; charset=utf-8")
     }
 }
 
