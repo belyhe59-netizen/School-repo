@@ -3,6 +3,10 @@ package org.bxkr.octodiary.federal
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
@@ -170,6 +174,11 @@ fun FederalScreen(onBack: () -> Unit) {
     var biometricPending by remember { mutableStateOf(false) }
     var bioEnabled by remember { mutableStateOf(BiometricGate.isEnabled(context)) }
     var reloadTrigger by remember { mutableIntStateOf(0) }
+    var chatDay by remember { mutableStateOf<ChatDay?>(null) }
+    var chatStatus by remember { mutableStateOf("") }
+    var chatEnabled by remember { mutableStateOf(MaxPhotoSchedule.isEnabled(context)) }
+    var allFiles by remember { mutableStateOf(MaxPhotoSchedule.hasAllFilesAccess()) }
+    var chatChecking by remember { mutableStateOf(false) }
 
     val changes = remember(quarterMarks, prevValues) {
         quarterMarks.mapNotNull { m ->
@@ -256,6 +265,9 @@ fun FederalScreen(onBack: () -> Unit) {
         scope.launch {
             try {
                 week = withContext(Dispatchers.IO) { FederalApi(cookies).week(st.id, y, w) }
+                week?.lessons?.firstOrNull()?.let { l ->
+                    MaxPhotoSchedule.detectClassFromLessonId(l.id)?.let { MaxPhotoSchedule.setClassLetter(context, it) }
+                }
             } catch (e: Exception) {
                 week = null
                 handleError(e)
@@ -273,6 +285,9 @@ fun FederalScreen(onBack: () -> Unit) {
         scope.launch {
             try {
                 todayWeek = withContext(Dispatchers.IO) { FederalApi(cookies).week(st.id, y, w) }
+                todayWeek?.lessons?.firstOrNull()?.let { l ->
+                    MaxPhotoSchedule.detectClassFromLessonId(l.id)?.let { MaxPhotoSchedule.setClassLetter(context, it) }
+                }
             } catch (e: Exception) {
                 todayWeek = null
                 handleError(e)
@@ -327,6 +342,15 @@ fun FederalScreen(onBack: () -> Unit) {
     }
     LaunchedEffect(tab, student, reloadTrigger) {
         if (!silentLogin && !loginNeeded && student != null && tab == 3 && cookies.isNotBlank()) loadTodayWeek()
+        if (tab == 3) {
+            allFiles = MaxPhotoSchedule.hasAllFilesAccess()
+            chatDay = withContext(Dispatchers.IO) { MaxPhotoSchedule.dayFor(context, today) }
+        }
+    }
+    LaunchedEffect(Unit) {
+        MaxPhotoWorker.schedule(context)
+        allFiles = MaxPhotoSchedule.hasAllFilesAccess()
+        if (MaxPhotoSchedule.isEnabled(context) && allFiles) MaxPhotoWorker.runNow(context)
     }
 
     Box(
@@ -518,7 +542,45 @@ fun FederalScreen(onBack: () -> Unit) {
 
                             2 -> HomeworkTab(week, hwSort) { hwSort = it }
 
-                            else -> TodayTab(todayWeek, todayLoading, today)
+                            else -> TodayTab(
+                                week = todayWeek,
+                                loading = todayLoading,
+                                today = today,
+                                chatDay = chatDay,
+                                chatEnabled = chatEnabled,
+                                allFiles = allFiles,
+                                status = chatStatus,
+                                checking = chatChecking,
+                                onToggleChat = {
+                                    chatEnabled = !chatEnabled
+                                    MaxPhotoSchedule.setEnabled(context, chatEnabled)
+                                    if (chatEnabled) MaxPhotoWorker.schedule(context)
+                                },
+                                onGrant = {
+                                    try {
+                                        val intent = if (Build.VERSION.SDK_INT >= 30) {
+                                            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                                        } else {
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                        }
+                                        intent.data = Uri.parse("package:" + context.packageName)
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        chatStatus = "Открой Настройки - Приложения - Доступ - Все файлы"
+                                    }
+                                },
+                                onRun = {
+                                    chatChecking = true
+                                    chatStatus = "Распознаю фото..."
+                                    scope.launch {
+                                        val st = withContext(Dispatchers.IO) { MaxPhotoSchedule.run(context) }
+                                        chatStatus = st.message
+                                        allFiles = MaxPhotoSchedule.hasAllFilesAccess()
+                                        chatDay = withContext(Dispatchers.IO) { MaxPhotoSchedule.dayFor(context, today) }
+                                        chatChecking = false
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -1257,8 +1319,20 @@ private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (th
 
 
 @Composable
-private fun TodayTab(week: FederalWeek?, loading: Boolean, today: LocalDate) {
-    if (week == null) {
+private fun TodayTab(
+    week: FederalWeek?,
+    loading: Boolean,
+    today: LocalDate,
+    chatDay: ChatDay?,
+    chatEnabled: Boolean,
+    allFiles: Boolean,
+    status: String,
+    checking: Boolean,
+    onToggleChat: () -> Unit,
+    onGrant: () -> Unit,
+    onRun: () -> Unit,
+) {
+    if (week == null && chatDay == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (loading) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
             else Text("Загрузка...", color = Dim)
@@ -1266,8 +1340,8 @@ private fun TodayTab(week: FederalWeek?, loading: Boolean, today: LocalDate) {
         return
     }
     val key = today.toString()
-    val lessons = week.lessons.filter { it.dateLabel == key }
-    val homeworks = week.homeworks.filter { it.dueDate.take(10) == key }
+    val lessons = week?.lessons?.filter { it.dateLabel == key } ?: emptyList()
+    val homeworks = week?.homeworks?.filter { it.dueDate.take(10) == key } ?: emptyList()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1281,17 +1355,71 @@ private fun TodayTab(week: FederalWeek?, loading: Boolean, today: LocalDate) {
                 style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold),
             )
         }
-        if (lessons.isEmpty()) {
-            item {
-                Text("Уроков сегодня нет", color = Dim, style = TextStyle(fontSize = 13.sp))
-            }
-        } else {
+        if (chatDay != null) {
             item {
                 Text(
-                    text = "Уроки (" + lessons.size + ")",
+                    text = "Расписание из чата (" + chatDay.source + ")",
+                    color = Color.White,
+                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                )
+            }
+            if (chatDay.lessons.isEmpty()) {
+                item {
+                    Text("На фото не найдено уроков", color = Dim, style = TextStyle(fontSize = 13.sp))
+                }
+            } else {
+                items(chatDay.lessons, key = { "c_" + it.num + "_" + it.subject }) { cl ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CardBg, RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = cl.num.toString() + ".",
+                            color = Dim,
+                            style = TextStyle(fontSize = 13.sp),
+                            modifier = Modifier.width(24.dp),
+                        )
+                        Text(
+                            text = cl.subject,
+                            color = Color.White,
+                            style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (cl.room.isNotBlank()) {
+                            Text(
+                                text = "каб. " + cl.room,
+                                color = Dim,
+                                style = TextStyle(fontSize = 13.sp),
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Официальный дневник (может отличаться)",
                     color = Dim,
                     style = TextStyle(fontSize = 12.sp),
                 )
+            }
+        }
+        if (lessons.isEmpty()) {
+            item {
+                Text("Уроков в дневнике нет", color = Dim, style = TextStyle(fontSize = 13.sp))
+            }
+        } else {
+            if (chatDay == null) {
+                item {
+                    Text(
+                        text = "Уроки (" + lessons.size + ")",
+                        color = Dim,
+                        style = TextStyle(fontSize = 12.sp),
+                    )
+                }
             }
             items(lessons, key = { "l_" + it.id }) { lesson ->
                 LessonCard(lesson)
@@ -1312,6 +1440,45 @@ private fun TodayTab(week: FederalWeek?, loading: Boolean, today: LocalDate) {
         } else {
             items(homeworks, key = { "h_" + it.id }) { hw ->
                 HomeworkCard(hw)
+            }
+        }
+        item {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(onClick = onToggleChat) {
+                    Text(
+                        text = if (chatEnabled) "Фото MAX: вкл" else "Фото MAX: выкл",
+                        color = if (chatEnabled) Color.White else Dim,
+                        style = TextStyle(fontSize = 12.sp),
+                    )
+                }
+                if (!allFiles) {
+                    TextButton(onClick = onGrant) {
+                        Text("Разрешить доступ", color = Accent, style = TextStyle(fontSize = 12.sp))
+                    }
+                } else {
+                    TextButton(onClick = onRun, enabled = !checking) {
+                        Text(
+                            text = if (checking) "Распознаю..." else "Проверить фото",
+                            color = Color.White,
+                            style = TextStyle(fontSize = 12.sp),
+                        )
+                    }
+                }
+            }
+            if (status.isNotBlank()) {
+                Text(text = status, color = Dim, style = TextStyle(fontSize = 11.sp))
+            }
+            if (allFiles && !chatEnabled) {
+                Text(
+                    text = "Авторазбор фото MAX выключен. Включи для показа расписания из чата.",
+                    color = Dim,
+                    style = TextStyle(fontSize = 11.sp),
+                )
             }
         }
     }

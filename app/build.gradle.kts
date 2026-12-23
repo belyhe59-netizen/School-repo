@@ -122,6 +122,7 @@ dependencies {
     implementation(libs.androidx.glance.material3)
     implementation("androidx.work:work-runtime-ktx:2.7.1")
     implementation(libs.androidx.biometric.ktx)
+    implementation("com.rmtheis:tess-two:9.1.0")
     implementation(libs.vico.compose.m3)
     implementation(libs.vico.compose)
     implementation(libs.zoomable)

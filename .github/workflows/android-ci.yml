@@ -93,6 +93,12 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
+      - name: Download Tesseract Russian model into assets
+        run: |
+          mkdir -p app/src/main/assets/tessdata
+          curl -fsSL -o app/src/main/assets/tessdata/rus.traineddata \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata
+          ls -la app/src/main/assets/tessdata
       - name: Run unit tests and debug APK builds (Phone + Wear OS Watch)
         run: |
           chmod +x gradlew
