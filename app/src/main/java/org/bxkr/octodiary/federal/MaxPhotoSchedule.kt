@@ -120,7 +120,7 @@ object MaxPhotoSchedule {
 
     fun setClassLetter(context: Context, letter: String) {
         val norm = normalizeClass(letter)
-        if (norm != null && norm.endsWith("а") || norm != null && norm.endsWith("б")) {
+        if (norm != null && norm in CLASSES) {
             prefs(context).edit().putString(KEY_CLASS, norm).apply()
         }
     }
@@ -390,40 +390,82 @@ object MaxPhotoSchedule {
         return s[s.size / 2]
     }
 
-    private fun parseCellText(raw: String): List<ChatLesson> {
-        val lines = raw.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
-        var subject = ""
-        var room = ""
-        val words = ArrayList<String>()
-        for (line in lines) {
-            val low = line.lowercase()
-            if (low.none { it in 'а'..'я' || it == 'ё' }) continue
-            words.add(line)
+    private fun levenshtein(a: String, b: String): Int {
+        val m = a.length
+        val n = b.length
+        if (m == 0) return n
+        if (n == 0) return m
+        var prev = IntArray(n + 1) { it }
+        var cur = IntArray(n + 1)
+        for (i in 1..m) {
+            cur[0] = i
+            for (j in 1..n) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            }
+            val t = prev
+            prev = cur
+            cur = t
         }
-        for (i in words.indices.reversed()) {
-            if (room.isEmpty()) {
-                val last = words[i].split(' ', '|', '/').lastOrNull { it.isNotBlank() }?.trim() ?: ""
-                if (Regex("^(\\d{1,3}|ф|ст\\.?|х|тема)$").matches(last.lowercase())) {
-                    room = last
-                    val rest = words[i].removeSuffix(last).trim().trimEnd('|', '/', ' ').trim()
-                    if (rest.isNotEmpty()) words[i] = rest else words.removeAt(i)
-                }
+        return prev[n]
+    }
+
+    private fun normalizeSubject(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("[^А-Яа-яЁёA-Za-z .-]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.', '-', ' ')
+        if (cleaned.isEmpty()) return ""
+        val compact = cleaned.lowercase().replace(" ", "")
+        var best = ""
+        var bestDist = Int.MAX_VALUE
+        for (d in SUBJECT_DICT) {
+            val dc = d.lowercase().replace(" ", "")
+            val dist = levenshtein(compact, dc)
+            val allowed = if (dc.length >= 14) 3 else 2
+            if (dist <= allowed && dist < bestDist) {
+                bestDist = dist
+                best = d
             }
         }
-        subject = words.joinToString(" ").replace(Regex("\\s+"), " ").trim()
-        if (subject.isBlank()) return emptyList()
+        if (best.isNotEmpty()) return best
+        return cleaned.replaceFirstChar { it.uppercase() }
+    }
 
-        val low = subject.lowercase()
-        val subjLine = SUBJECT_DICT.firstOrNull { low.contains(it.lowercase()) }
-        val split = Regex("\\bтруд\\b", RegexOption.IGNORE_CASE).containsMatchIn(subject) &&
-            low.contains("иностр")
-        if (split) {
+    private fun parseCellText(raw: String): List<ChatLesson> {
+        val lines = raw.split('\n')
+            .map { it.replace(Regex("[|/_\\\\-—–=.,:;'\"`]+"), " ").replace(Regex("\\s+"), " ").trim() }
+            .filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return emptyList()
+        val text = lines.joinToString(" ")
+        val tokens = text.split(' ').filter { it.isNotEmpty() }.toMutableList()
+        if (tokens.isEmpty()) return emptyList()
+        var room = ""
+        val roomRe = Regex("^(\\d{1,3}|ф|ст|х|тема)$", RegexOption.IGNORE_CASE)
+        while (tokens.isNotEmpty()) {
+            val last = tokens.last().trim('.', ',', ' ')
+            if (room.isEmpty() && roomRe.matches(last) && tokens.size > 1) {
+                room = last
+                tokens.removeAt(tokens.size - 1)
+            } else if (last.isEmpty()) {
+                tokens.removeAt(tokens.size - 1)
+            } else {
+                break
+            }
+        }
+        val subjectRaw = tokens.joinToString(" ")
+        if (subjectRaw.isBlank()) return emptyList()
+        val low = subjectRaw.lowercase()
+        if (Regex("\\bтруд\\b", RegexOption.IGNORE_CASE).containsMatchIn(subjectRaw) && low.contains("иностр")) {
             return listOf(
                 ChatLesson(0, "Труд", room),
                 ChatLesson(0, "Иностр. языки", room),
             )
         }
-        return listOf(ChatLesson(0, subjLine ?: subject.replaceFirstChar { it.uppercase() }, room))
+        val subject = normalizeSubject(subjectRaw)
+        if (subject.isEmpty()) return emptyList()
+        return listOf(ChatLesson(0, subject, room))
     }
 
     private fun cleanupAndScan(context: Context): MaxPhotoStatus {
