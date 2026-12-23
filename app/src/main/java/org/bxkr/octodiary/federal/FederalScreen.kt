@@ -1,7 +1,12 @@
 package org.bxkr.octodiary.federal
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.View
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -52,8 +57,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.fragment.app.FragmentActivity
 import org.bxkr.octodiary.security.SecureTokenStore
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -156,6 +163,11 @@ fun FederalScreen(onBack: () -> Unit) {
     var changedDialog by remember { mutableStateOf<Pair<FederalMark, String>?>(null) }
     var tickerDialog by remember { mutableStateOf<TodayMarkItem?>(null) }
     var resetDialog by remember { mutableStateOf(false) }
+    var silentLogin by remember { mutableStateOf(false) }
+    var silentToken by remember { mutableIntStateOf(0) }
+    var biometricPending by remember { mutableStateOf(false) }
+    var bioEnabled by remember { mutableStateOf(BiometricGate.isEnabled(context)) }
+    var reloadTrigger by remember { mutableIntStateOf(0) }
 
     val changes = remember(quarterMarks, prevValues) {
         quarterMarks.mapNotNull { m ->
@@ -180,11 +192,21 @@ fun FederalScreen(onBack: () -> Unit) {
             }
     }
 
+    fun startSilentReauth() {
+        error = null
+        if (BiometricGate.isEnabled(context) && BiometricGate.isAvailable(context)) {
+            biometricPending = true
+        } else {
+            silentToken += 1
+            silentLogin = true
+        }
+    }
+
     fun handleError(e: Exception) {
         val msg = e.message ?: "Ошибка загрузки"
         error = msg
         if (msg.contains("401") || msg.contains("Сессия") || msg.contains("Редирект")) {
-            loginNeeded = true
+            startSilentReauth()
         }
     }
 
@@ -259,8 +281,27 @@ fun FederalScreen(onBack: () -> Unit) {
         loginNeeded = true
     }
 
-    LaunchedEffect(loginNeeded, cookies) {
-        if (!loginNeeded && cookies.isNotBlank()) loadAll()
+    LaunchedEffect(loginNeeded, cookies, reloadTrigger) {
+        if (!loginNeeded && cookies.isNotBlank() && !silentLogin) loadAll()
+    }
+    val activity = context.findFragmentActivity()
+    LaunchedEffect(biometricPending) {
+        if (biometricPending) {
+            biometricPending = false
+            if (activity != null) {
+                BiometricGate.request(
+                    activity,
+                    onSuccess = {
+                        silentToken += 1
+                        silentLogin = true
+                    },
+                    onFail = { loginNeeded = true },
+                )
+            } else {
+                silentToken += 1
+                silentLogin = true
+            }
+        }
     }
     LaunchedEffect(anchorMonday, student) {
         if (!loginNeeded && student != null && cookies.isNotBlank()) loadWeek()
@@ -271,7 +312,25 @@ fun FederalScreen(onBack: () -> Unit) {
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        if (loginNeeded) {
+        if (silentLogin) {
+            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+            }
+            androidx.compose.runtime.key(silentToken) {
+                SilentReauthWebView(
+                    onSuccess = { captured ->
+                        cookies = captured
+                        SecureTokenStore.putSecret(context, FederalApi.COOKIE_KEY, captured)
+                        silentLogin = false
+                        reloadTrigger += 1
+                    },
+                    onFail = {
+                        silentLogin = false
+                        loginNeeded = true
+                    },
+                )
+            }
+        } else if (loginNeeded) {
             FederalLoginPane(
                 onBack = onBack,
                 onCaptured = { captured ->
@@ -307,6 +366,16 @@ fun FederalScreen(onBack: () -> Unit) {
                         if (!subtitle.isNullOrBlank()) {
                             Text(text = subtitle, color = Dim, style = TextStyle(fontSize = 12.sp))
                         }
+                    }
+                    TextButton(onClick = {
+                        bioEnabled = !bioEnabled
+                        BiometricGate.setEnabled(context, bioEnabled)
+                    }) {
+                        Text(
+                            text = if (bioEnabled) "Отпеч.: вкл" else "Отпеч.: выкл",
+                            color = if (bioEnabled) Color.White else Dim,
+                            style = TextStyle(fontSize = 11.sp),
+                        )
                     }
                     TextButton(onClick = { resetDialog = true }) {
                         Text("Сброс", color = Dim)
@@ -1084,4 +1153,79 @@ private fun FederalLoginPane(onBack: () -> Unit, onCaptured: (String) -> Unit) {
             Text("Я вошёл — применить сессию")
         }
     }
+}
+
+
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun SilentReauthWebView(
+    onSuccess: (String) -> Unit,
+    onFail: () -> Unit,
+) {
+    var baseline by remember { mutableStateOf<String?>(null) }
+    var finished by remember { mutableStateOf(false) }
+
+    fun currentCookie(): String = CookieManager.getInstance().getCookie(FederalApi.BASE_URL).orEmpty()
+
+    fun accToken(c: String): String =
+        Regex("acc_t=([^;]+)").find(c)?.groupValues?.getOrNull(1).orEmpty()
+
+    fun checkToken(c: String) {
+        if (finished) return
+        val cur = accToken(c)
+        if (cur.isBlank()) return
+        val base = baseline
+        if (base == null) {
+            baseline = cur
+            return
+        }
+        if (cur != base) {
+            finished = true
+            onSuccess(c)
+        }
+    }
+
+    AndroidView(
+        modifier = Modifier.size(1.dp),
+        factory = { ctx ->
+            WebView(ctx).apply {
+                alpha = 0f
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.userAgentString = settings.userAgentString + " MySchoolClean/9.1.1"
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        checkToken(currentCookie())
+                    }
+                }
+                loadUrl(FederalApi.LOGIN_URL)
+            }
+        },
+    )
+
+    LaunchedEffect(Unit) {
+        if (baseline == null) {
+            val initial = accToken(currentCookie())
+            if (initial.isNotBlank()) baseline = initial
+        }
+        val deadline = System.currentTimeMillis() + 45_000L
+        while (System.currentTimeMillis() < deadline) {
+            delay(1500)
+            if (finished) return@LaunchedEffect
+            checkToken(currentCookie())
+        }
+        if (!finished) {
+            finished = true
+            onFail()
+        }
+    }
+}
+
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
 }
