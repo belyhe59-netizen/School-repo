@@ -156,6 +156,8 @@ fun FederalScreen(onBack: () -> Unit) {
     var anchorMonday by remember { mutableStateOf(mondayOf(today)) }
     var week by remember { mutableStateOf<FederalWeek?>(null) }
     var weekLoading by remember { mutableStateOf(false) }
+    var todayWeek by remember { mutableStateOf<FederalWeek?>(null) }
+    var todayLoading by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
     var selectedDay by remember { mutableStateOf(today.toString()) }
     var marksSort by remember { mutableStateOf(MarksSort.BY_DATE) }
@@ -263,6 +265,23 @@ fun FederalScreen(onBack: () -> Unit) {
         }
     }
 
+    fun loadTodayWeek() {
+        val st = student ?: return
+        val y = today.get(IsoFields.WEEK_BASED_YEAR)
+        val w = today.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+        todayLoading = true
+        scope.launch {
+            try {
+                todayWeek = withContext(Dispatchers.IO) { FederalApi(cookies).week(st.id, y, w) }
+            } catch (e: Exception) {
+                todayWeek = null
+                handleError(e)
+            } finally {
+                todayLoading = false
+            }
+        }
+    }
+
     fun clearAllData() {
         SecureTokenStore.putSecret(context, FederalApi.COOKIE_KEY, null)
         runCatching {
@@ -305,6 +324,9 @@ fun FederalScreen(onBack: () -> Unit) {
     }
     LaunchedEffect(anchorMonday, student) {
         if (!loginNeeded && student != null && cookies.isNotBlank()) loadWeek()
+    }
+    LaunchedEffect(tab, student, reloadTrigger) {
+        if (!silentLogin && !loginNeeded && student != null && tab == 3 && cookies.isNotBlank()) loadTodayWeek()
     }
 
     Box(
@@ -446,6 +468,7 @@ fun FederalScreen(onBack: () -> Unit) {
                     TabButton("Дневник", tab == 0, Modifier.weight(1f)) { tab = 0 }
                     TabButton("Оценки", tab == 1, Modifier.weight(1f)) { tab = 1 }
                     TabButton("ДЗ", tab == 2, Modifier.weight(1f)) { tab = 2 }
+                    TabButton("Сегодня", tab == 3, Modifier.weight(1f)) { tab = 3 }
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -493,7 +516,9 @@ fun FederalScreen(onBack: () -> Unit) {
                                 onMarkClick = { mark, old -> changedDialog = mark to old },
                             )
 
-                            else -> HomeworkTab(week, hwSort) { hwSort = it }
+                            2 -> HomeworkTab(week, hwSort) { hwSort = it }
+
+                            else -> TodayTab(todayWeek, todayLoading, today)
                         }
                     }
                 }
@@ -1228,4 +1253,86 @@ private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (th
     is FragmentActivity -> this
     is ContextWrapper -> baseContext.findFragmentActivity()
     else -> null
+}
+
+
+@Composable
+private fun TodayTab(week: FederalWeek?, loading: Boolean, today: LocalDate) {
+    if (week == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (loading) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+            else Text("Загрузка...", color = Dim)
+        }
+        return
+    }
+    val key = today.toString()
+    val lessons = week.lessons.filter { it.dateLabel == key }
+    val homeworks = week.homeworks.filter { it.dueDate.take(10) == key }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            Text(
+                text = "Сегодня, " + today.dayTitle(),
+                color = Color.White,
+                style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+            )
+        }
+        if (lessons.isEmpty()) {
+            item {
+                Text("Уроков сегодня нет", color = Dim, style = TextStyle(fontSize = 13.sp))
+            }
+        } else {
+            item {
+                Text(
+                    text = "Уроки (" + lessons.size + ")",
+                    color = Dim,
+                    style = TextStyle(fontSize = 12.sp),
+                )
+            }
+            items(lessons, key = { "l_" + it.id }) { lesson ->
+                LessonCard(lesson)
+            }
+        }
+        item {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Домашнее задание на сегодня (" + homeworks.size + ")",
+                color = Dim,
+                style = TextStyle(fontSize = 12.sp),
+            )
+        }
+        if (homeworks.isEmpty()) {
+            item {
+                Text("Заданий на сегодня нет", color = Dim, style = TextStyle(fontSize = 13.sp))
+            }
+        } else {
+            items(homeworks, key = { "h_" + it.id }) { hw ->
+                HomeworkCard(hw)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeworkCard(hw: FederalHomework) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardBg, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+    ) {
+        Text(
+            text = hw.subject,
+            color = Color.White,
+            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+        )
+        if (hw.description.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(text = hw.description, color = Color(0xFFCCCCCC), style = TextStyle(fontSize = 13.sp))
+        }
+    }
 }
