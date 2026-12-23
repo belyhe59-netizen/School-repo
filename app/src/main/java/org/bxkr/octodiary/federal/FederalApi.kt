@@ -72,22 +72,11 @@ data class FederalMark(
         get() = listOf(subject, date.take(10), workType, value2).joinToString("|")
 
     /**
-     * Вес оценки для средневзвешенного балла.
-     * Официальный вес приходит отдельным полем (если сервер его отдаёт);
-     * иначе считаем контрольные/самостоятельные работами повышенного веса,
-     * обычные отметки - вес 1.
+     * Вес оценки для средневзвешенного балла — официальный вес из API (поле weight,
+     * обычно 1..6; пусто - считаем 1). Именно по нему Госуслуги считают средний балл.
      */
     val effectiveWeight: Double
-        get() = weight ?: run {
-            val t = workType.lowercase()
-            when {
-                t.contains("контрольн") || t.contains("диктант") || t.contains("зачёт") || t.contains("зачет") -> 3.0
-                t.contains("самостоятельн") || t.contains("проверочн") || t.contains("тест") -> 2.0
-                t.contains("проект") || t.contains("сочинени") || t.contains("изложени") -> 2.0
-                t.contains("домашн") -> 1.0
-                else -> 1.0
-            }
-        }
+        get() = weight ?: 1.0
 }
 
 data class FederalHomework(
@@ -324,7 +313,7 @@ private fun JsonObject.str(key: String): String =
 private fun parseMark(o: JsonObject): FederalMark? {
     val id = o.str("marks_id")
     if (id.isBlank()) return null
-    val weight = listOf("mark_weight", "weight", "work_weight", "mark_value_weight")
+    val weight = listOf("weight", "mark_weight", "work_weight")
         .firstNotNullOfOrNull { key ->
             runCatching {
                 val el = o.get(key)?.takeIf { !it.isJsonNull } ?: return@runCatching null
