@@ -9,7 +9,7 @@ on:
   pull_request:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-ci-${{ github.ref }}
@@ -131,6 +131,21 @@ jobs:
             app/build/outputs/apk/phone/debug/*.apk
             app/build/outputs/apk/watch/debug/*.apk
           if-no-files-found: error
+      - name: Publish latest debug APKs to Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          PHONE_APK=$(ls -1 app/build/outputs/apk/phone/debug/*.apk | head -n 1)
+          WATCH_APK=$(ls -1 app/build/outputs/apk/watch/debug/*.apk | head -n 1)
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest "$PHONE_APK" "$WATCH_APK" --clobber
+          else
+            gh release create latest "$PHONE_APK" "$WATCH_APK" \
+              --title "Latest debug build" \
+              --notes "Auto-published debug APK from main (federal FGIS My School mode). Debug key: uninstall previous build before installing."
+          fi
       - name: Upload JUnit test reports on failure
         if: failure()
         uses: actions/upload-artifact@v4
